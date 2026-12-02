@@ -38,10 +38,11 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  values: Record<string, string> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, values }),
   })
   return await response.json()
 }
@@ -66,6 +67,26 @@ export async function downloadEntries(
 export async function loadOverview(): Promise<OverviewResult> {
   const response = await request('/api/overview')
   if (!response.ok) throw new Error('运营概览读取失败')
+  return await response.json()
+}
+
+// ---- 承载力分析：候选单与办理回执 ----
+
+export async function fetchBearingCandidates(
+  boreholeId: string,
+  entryId?: number,
+): Promise<any> {
+  const query = new URLSearchParams()
+  if (boreholeId) query.set('borehole_id', boreholeId)
+  if (entryId) query.set('entry_id', String(entryId))
+  const response = await request(`/api/bearing/candidates?${query}`)
+  if (!response.ok) throw new Error('分析依据候选单读取失败')
+  return await response.json()
+}
+
+export async function fetchBearingReceipt(entryId: number): Promise<any> {
+  const response = await request(`/api/bearing/${entryId}/receipt`)
+  if (!response.ok) throw new Error('承载力办理回执读取失败')
   return await response.json()
 }
 

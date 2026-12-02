@@ -8,6 +8,8 @@ import {
   runAction as applyAction,
   fetchCrossSummary,
   fetchCrossChain,
+  fetchBearingCandidates,
+  fetchBearingReceipt,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
 
@@ -124,8 +126,54 @@ export function useWorkbench(moduleKey: Ref<string>) {
     }
   }
 
+  // ---- 承载力分析：分析依据候选单 → 所选记录 → 开始分析 ----
+  const candidates = ref<any>(null)
+  const candidateBorehole = ref('')
+  const candidateError = ref('')
+  const selectedCandidate = ref<string>('')
+  const extraValues = ref<Record<string, string>>({})
+  const receipt = ref<any>(null)
+
+  async function loadCandidates(boreholeId: string, entryId?: number) {
+    candidateError.value = ''
+    candidates.value = null
+    selectedCandidate.value = ''
+    if (!boreholeId) return
+    try {
+      candidates.value = await fetchBearingCandidates(boreholeId, entryId)
+    } catch (error) {
+      candidateError.value = error instanceof Error ? error.message : '候选单读取失败'
+    }
+  }
+
+  function pickCandidate(testId: string) {
+    selectedCandidate.value = testId
+    createValues.value = {
+      ...createValues.value,
+      测试钻孔: candidateBorehole.value,
+      分析对象: testId,
+    }
+  }
+
+  async function openReceipt(row: EntryRow) {
+    if (meta.key !== 'bearing_capacity') return
+    errorMessage.value = ''
+    receipt.value = null
+    try {
+      receipt.value = await fetchBearingReceipt(Number(row.id))
+    } catch (error) {
+      errorMessage.value = error instanceof Error ? error.message : '办理回执读取失败'
+    }
+  }
+
   function openCreate() {
     createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
+    extraValues.value = {}
+    if (meta.candidates) {
+      createValues.value[meta.candidates.field] = meta.candidates.defaultValue
+      selectedCandidate.value = ''
+      void loadCandidates(candidateBorehole.value)
+    }
     errorMessage.value = ''
     showCreate.value = true
   }
@@ -134,7 +182,7 @@ export function useWorkbench(moduleKey: Ref<string>) {
     creating.value = true
     errorMessage.value = ''
     try {
-      const result = await createEntry(meta.key, createValues.value)
+      const result = await createEntry(meta.key, { ...createValues.value, ...extraValues.value })
       if (!result.ok) throw new Error(result.message)
       showCreate.value = false
       await reload()
@@ -145,15 +193,37 @@ export function useWorkbench(moduleKey: Ref<string>) {
     }
   }
 
-  async function runAction(action: string, row: EntryRow) {
+  async function runAction(
+    action: string,
+    row: EntryRow,
+    values: Record<string, string> = {},
+  ) {
     errorMessage.value = ''
     try {
-      const result = await applyAction(meta.key, Number(row.id), action)
+      const result = await applyAction(meta.key, Number(row.id), action, values)
       if (!result.ok) throw new Error(result.message)
       await reload()
+      // 提交结果/复核通过后重新读取办理回执；补测等原位测试动作留在原位。
+      if (meta.key === 'bearing_capacity') await openReceipt(row)
     } catch (error) {
       errorMessage.value = error instanceof Error ? error.message : '操作失败'
     }
+  }
+
+  async function registerSupplement(row: EntryRow) {
+    const values = extraValues.value
+    await runAction('登记补测', row, values)
+  }
+
+  /** 提交结果：同一个请求，只带凭据与实际采用的测试，不带等待/换试验选项。 */
+  async function submitResult(row: EntryRow) {
+    const values: Record<string, string> = {}
+    const credential = String(row['凭据编号'] || row['凭据'] || '')
+    if (credential && credential.startsWith('BCT-')) values['凭据编号'] = credential
+    const actual = String(extraValues.value['实际采用测试'] || selectedCandidate.value || '')
+    if (actual) values['实际采用测试'] = actual
+    if (extraValues.value['承载力特征值']) values['承载力特征值'] = extraValues.value['承载力特征值']
+    await runAction('提交结果', row, values)
   }
 
   async function loadCrossSummary() {
@@ -167,6 +237,7 @@ export function useWorkbench(moduleKey: Ref<string>) {
 
   async function rowClick(row: EntryRow) {
     selectedRow.value = row
+    extraValues.value = {}
     errorMessage.value = ''
     try {
       rowCrossChain.value = await fetchCrossChain(meta.key, Number(row.id))
@@ -227,5 +298,16 @@ export function useWorkbench(moduleKey: Ref<string>) {
     loadCrossSummary,
     rowClick,
     reload,
+    candidates,
+    candidateBorehole,
+    candidateError,
+    selectedCandidate,
+    candidateReceipt: receipt,
+    extraValues,
+    loadCandidates,
+    pickCandidate,
+    openReceipt,
+    registerSupplement,
+    submitResult,
   }
 }

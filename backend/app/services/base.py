@@ -140,6 +140,8 @@ class BaseModuleService:
     REQUIRED_FIELDS: list[str] = []
     STATUS_ORDER: list[str] = []
     ACTION_RULES: dict[str, str] = {}
+    ACTION_ALIASES: dict[str, str] = {}
+    SUBMIT_ACTIONS: set[str] = set()
     NEGATIVE_ACTIONS: list[str] = []
     ACTION_HOLD = None
 
@@ -204,17 +206,33 @@ class BaseModuleService:
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self,
+        entry_id: int,
+        action: str,
+        values: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+            return self._run_action(entry_id, action, values or {})
 
-    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def _run_action(
+        self,
+        entry_id: int,
+        action: str,
+        values: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
+        values = values or {}
+        action = self.ACTION_ALIASES.get(action, action)
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
         target = self.ACTION_RULES.get(action)
         if target is None:
             return None, f"动作「{action}」不属于{self.MODULE}可执行范围"
+
+        value_err = self._check_action_values(entry, action, values)
+        if value_err:
+            return None, value_err
 
         # 跨模块操作前约束检查
         constraint_err = self._check_cross_constraint(entry, action, target)
@@ -231,6 +249,10 @@ class BaseModuleService:
                 for row in store.rows(hold["source"])
             ):
                 return None, hold["message"]
+
+        # 仅回执类动作允许对已受理/已复核记录重放；其它动作不得改写已办完的申请。
+        if entry.get("status") in ("已提交", "已复核") and action not in self.SUBMIT_ACTIONS:
+            return None, f"{self.ENTITY}已{entry.get('status')}，不能再执行「{action}」"
 
         entry["status"] = target
         entry["pending"] = target not in ("已确认", self.STATUS_ORDER[-1])
@@ -285,6 +307,15 @@ class BaseModuleService:
 
         各子类应覆盖此方法实现领域特定约束。
         例如：borehole_record 终孔前地层须已划分；lab_test 开始试验前样品须已送检。
+        """
+        return None
+
+    def _check_action_values(
+        self, entry: dict[str, Any], action: str, values: dict[str, Any]
+    ) -> str | None:
+        """动作携带字段值的校验（如提交结果时回填计算值）。
+
+        各子类可覆盖此方法；默认不校验动作值。
         """
         return None
 

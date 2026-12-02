@@ -19,6 +19,10 @@ export type ModuleMeta = {
   actionTargets: Record<string, string>
   hold?: { action: string; source: string; match_field: string; source_status: string; message: string } | null
   metrics: string[]
+  /** 表单里由工作台补充的字段（如承载力的证据页情况、原位的同孔补测）。 */
+  entryActions?: string[]
+  candidates?: { label: string; field: string; defaultValue: string }
+  strength?: string
 }
 
 export type PageResult = {
@@ -31,6 +35,7 @@ export type PageResult = {
 export type ActionResult = {
   ok: boolean
   message: string
+  entry?: EntryRow | null
 }
 
 export type OverviewResult = {

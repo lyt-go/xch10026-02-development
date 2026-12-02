@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
 from app.services import service_for
+from app.services.bearing_capacity import BearingCapacityService
 from app.services.borehole_record import BoreholeRecordService
 from app.services.survey_report import SurveyReportService
 from app.services.equipment_calib import EquipmentCalibService
@@ -88,6 +89,30 @@ def export_entries(
     )
 
 
+@router.get("/bearing/candidates")
+def bearing_candidates(
+    borehole_id: str = Query(default=""),
+    entry_id: int | None = Query(default=None),
+) -> dict[str, Any]:
+    """分析依据候选单：本孔可用于承载力计算的测试、测试凭据与已失去的资格。
+
+    固定路径必须注册在 /{module}/{entry_id} 之前，否则会被整数 id 的动态路由截获。
+    """
+    service = BearingCapacityService()
+    entry = service.get_entry(entry_id) if entry_id is not None else None
+    return service.basis_candidates(borehole_id, entry)
+
+
+@router.get("/bearing/{entry_id}/receipt")
+def bearing_receipt(entry_id: int) -> dict[str, Any]:
+    """从承载力列表重新打开本次计算：回执列出可用或已失去的资格与恢复入口。"""
+    service = BearingCapacityService()
+    entry = service.get_entry(entry_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"分析结果 {entry_id} 不存在或已归档")
+    return service.receipt(entry)
+
+
 @router.get("/{module}/{entry_id}", response_model=dict)
 def get_entry(module: str, entry_id: int) -> dict[str, Any]:
     service = require_service(module)
@@ -109,7 +134,9 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(
+        entry_id, payload.action.strip(), payload.values
+    )
     return ActionResult(ok=entry is not None, message=message, entry=entry)
 
 

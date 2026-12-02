@@ -93,6 +93,63 @@
       </div>
     </div>
 
+    <!-- 分析依据候选单 (bearing_capacity 专属)：先核对证据再开始分析 -->
+    <div v-if="meta.key === 'bearing_capacity'" class="dashboard-section candidate-panel">
+      <h3>{{ meta.candidates?.label }}</h3>
+      <div class="candidate-toolbar">
+        <label class="filter-item">
+          <span>测试钻孔</span>
+          <input v-model="candidateBorehole" data-testid="candidate-borehole" placeholder="按钻孔编号核对本孔测试" />
+        </label>
+        <button class="btn" type="button" data-testid="load-candidates" @click="loadCandidates(candidateBorehole)">
+          核对候选
+        </button>
+        <span v-if="candidateError" class="error-text">{{ candidateError }}</span>
+      </div>
+      <div v-if="candidates" class="candidate-groups">
+        <div class="candidate-group">
+          <h4>可用（{{ candidates.候选.length }}）</h4>
+          <div v-for="item in candidates.候选" :key="item.测试编号" class="candidate-card"
+               :class="{ picked: selectedCandidate === item.测试编号 }" :data-testid="`candidate-${item.测试编号}`">
+            <div class="candidate-head">
+              <strong>{{ item.测试编号 }}</strong>
+              <span class="candidate-tag ok">{{ item.资格 }}</span>
+            </div>
+            <div class="candidate-body">
+              <span>{{ item.测试类型 }} / {{ item.测试深度 }} / {{ item.测试结果 }}</span>
+              <span>证据：{{ item.凭据.核准状态 }} · 原始数据{{ item.凭据.原始数据 }} · 签字页{{ item.凭据.签字页 }}</span>
+              <span class="mono">{{ item.凭据.凭据编号 }}</span>
+            </div>
+            <div class="candidate-actions">
+              <button class="btn" type="button" :data-testid="`pick-${item.测试编号}`" @click="pickCandidate(item.测试编号)">
+                选为分析依据
+              </button>
+            </div>
+          </div>
+          <p v-if="!candidates.候选.length" class="empty-hint">本孔暂无可用测试（须已核准且原始数据完整）</p>
+        </div>
+        <div class="candidate-group" v-if="candidates.不可用?.length">
+          <h4>暂不可用</h4>
+          <div v-for="item in candidates.不可用" :key="item.测试编号" class="candidate-card blocked"
+               :data-testid="`candidate-blocked-${item.测试编号}`">
+            <div class="candidate-head"><strong>{{ item.测试编号 }}</strong><span class="candidate-tag wait">{{ item.原因 }}</span></div>
+          </div>
+        </div>
+        <div class="candidate-group" v-if="candidates.已失去资格?.length">
+          <h4>已失去资格</h4>
+          <div v-for="item in candidates.已失去资格" :key="item.测试编号" class="candidate-card lost"
+               :data-testid="`candidate-lost-${item.测试编号}`">
+            <div class="candidate-head">
+              <strong>{{ item.测试编号 }}</strong>
+              <span class="candidate-tag lost">{{ item.资格 }}</span>
+              <span v-if="item.先前选择" class="candidate-tag prev">先前选择</span>
+            </div>
+            <div class="candidate-body"><span>{{ item.原因 }}</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <form class="filter-bar" @submit.prevent="reload">
       <label v-for="field in filterFields" :key="field" class="filter-item">
         <span>{{ field }}</span>
@@ -139,6 +196,43 @@
       </tbody>
     </table></div>
 
+    <div v-if="meta.key === 'bearing_capacity' && candidateReceipt" class="dashboard-section receipt-panel"
+         data-testid="bearing-receipt">
+      <h3>本次计算回执 — 办理号 {{ candidateReceipt.办理号 }}</h3>
+      <div class="chain-stats">
+        <span class="chain-item">状态：{{ candidateReceipt.状态 }}</span>
+        <span class="chain-item">受理：{{ candidateReceipt.受理情况 || '—' }}</span>
+        <span class="chain-item">实际采用：{{ candidateReceipt.实际采用测试 || '—' }}</span>
+        <span class="chain-item">关联测试：{{ candidateReceipt.关联测试 || '—' }}</span>
+      </div>
+      <p v-if="candidateReceipt.挂起原因" class="error-text">
+        挂起原因：{{ candidateReceipt.挂起原因 }}
+      </p>
+      <div v-if="candidateReceipt.恢复入口?.length" class="resume-list">
+        <span class="chain-item">恢复入口：</span>
+        <span v-for="entry in candidateReceipt.恢复入口" :key="entry" class="child-tag">{{ entry }}</span>
+      </div>
+      <div class="candidate-groups">
+        <div class="candidate-group">
+          <h4>实际可用资格</h4>
+          <span v-for="item in candidateReceipt.候选" :key="item.测试编号" class="child-tag">{{ item.测试编号 }}</span>
+          <span v-if="!candidateReceipt.候选?.length" class="empty-hint">无</span>
+        </div>
+        <div class="candidate-group">
+          <h4>已失去的资格</h4>
+          <span v-for="item in candidateReceipt.已失去资格" :key="item.测试编号" class="child-tag lost-tag">
+            {{ item.测试编号 }}：{{ item.原因 }}
+          </span>
+          <span v-if="!candidateReceipt.已失去资格?.length" class="empty-hint">无</span>
+        </div>
+      </div>
+      <div class="candidate-body" v-if="candidateReceipt.凭据?.length">
+        <span v-for="cred in candidateReceipt.凭据" :key="cred.凭据编号" class="mono">
+          {{ cred.凭据编号 }} / {{ cred.测试编号 }} / {{ cred.状态 }}{{ cred.限制 ? '（' + cred.限制 + '）' : '' }}
+        </span>
+      </div>
+    </div>
+
     <!-- 记录详情/联动弹窗 -->
     <div v-if="selectedRow" class="modal-backdrop" data-testid="detail-modal">
       <div class="modal wide-modal">
@@ -156,6 +250,33 @@
               {{ node.module }}
               <span v-if="idx < rowCrossChain.chain.length - 1" class="chain-arrow">&rarr;</span>
             </span>
+          </div>
+        </div>
+        <div v-if="meta.key === 'in_situ_test'" class="detail-form">
+          <h4>同孔补测登记</h4>
+          <p class="empty-hint">退回只影响候选资格；补测登记后在本孔候选单里待核准。</p>
+          <label v-for="field in supplementFields" :key="field" class="create-field">
+            <span>{{ field }}</span>
+            <input v-model="extraValues[field]" :data-testid="`supplement-${field}`" />
+          </label>
+          <button class="btn primary" type="button" data-testid="register-supplement"
+                  @click="registerSupplement(selectedRow)">登记补测</button>
+        </div>
+        <div v-if="meta.key === 'bearing_capacity'" class="detail-form">
+          <h4>提交本次计算结果</h4>
+          <p class="empty-hint">同一个请求：只带凭据与实际采用的测试，不提供等待或换试验选项。</p>
+          <label class="create-field">
+            <span>实际采用测试</span>
+            <input v-model="extraValues['实际采用测试']" data-testid="actual-test" placeholder="须为本孔已核准的测试" />
+          </label>
+          <label class="create-field">
+            <span>承载力特征值</span>
+            <input v-model="extraValues['承载力特征值']" data-testid="result-kpa" placeholder="kPa" />
+          </label>
+          <div class="page-actions">
+            <button class="btn" type="button" data-testid="load-receipt" @click="openReceipt(selectedRow)">查看办理回执</button>
+            <button class="btn primary" type="button" data-testid="submit-result"
+                    @click="submitResult(selectedRow)">提交结果</button>
           </div>
         </div>
         <button class="btn" type="button" @click="selectedRow = null; rowCrossChain = null">关闭</button>
@@ -189,6 +310,8 @@
 import { toRef } from 'vue'
 import { useWorkbench } from '@/composables/useWorkbench'
 
+const supplementFields = ['测试编号', '测试类型', '测试深度', '测试结果', '原始数据', '操作人']
+
 const props = defineProps<{ moduleKey: string }>()
 const moduleKeyRef = toRef(props, 'moduleKey')
 
@@ -199,7 +322,9 @@ const {
   stats, statusSummary, boreholeProgress, stratumVisualData,
   testLinkageData, statusBadge,
   resetFilters, exportRows, openCreate, submitCreate,
-  runAction, loadCrossSummary, rowClick,
+  runAction, loadCrossSummary, rowClick, reload,
+  candidates, candidateBorehole, candidateError, selectedCandidate, candidateReceipt,
+  extraValues, loadCandidates, pickCandidate, openReceipt, registerSupplement, submitResult,
 } = useWorkbench(moduleKeyRef)
 </script>
 
@@ -257,6 +382,30 @@ const {
 .abnormal-dot { display: inline-block; width: 8px; height: 8px; background: #ef4444; border-radius: 50%; margin-left: 6px; vertical-align: middle; }
 
 .badge-pending { color: #92400e; font-weight: 600; }
+
+.candidate-panel { background: #fffbeb; border-color: #fde68a; }
+.candidate-toolbar { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.candidate-groups { display: flex; flex-direction: column; gap: 10px; }
+.candidate-group h4 { margin: 4px 0; font-size: 13px; color: #374151; }
+.candidate-card { padding: 8px 10px; border: 1px solid #e5e7eb; border-radius: 6px; background: #fff; margin-bottom: 6px; }
+.candidate-card.picked { border-color: #16a34a; box-shadow: 0 0 0 1px #16a34a inset; }
+.candidate-card.blocked { background: #f8fafc; }
+.candidate-card.lost { background: #fef2f2; border-color: #fecaca; }
+.candidate-head { display: flex; align-items: center; gap: 8px; }
+.candidate-body { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: #4b5563; margin: 4px 0; }
+.candidate-tag { padding: 1px 8px; border-radius: 10px; font-size: 11px; background: #e5e7eb; color: #374151; }
+.candidate-tag.ok { background: #dcfce7; color: #166534; }
+.candidate-tag.wait { background: #fef3c7; color: #92400e; }
+.candidate-tag.lost { background: #fee2e2; color: #991b1b; }
+.candidate-tag.prev { background: #dbeafe; color: #1e40af; }
+.candidate-actions { display: flex; gap: 8px; }
+.empty-hint { margin: 4px 0; font-size: 12px; color: #9ca3af; }
+.mono { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; color: #374151; }
+.receipt-panel { background: #eef2ff; border-color: #c7d2fe; }
+.resume-list { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.lost-tag { background: #fee2e2; color: #991b1b; }
+.detail-form { margin: 12px 0; padding: 10px; border: 1px dashed #cbd5e1; border-radius: 6px; }
+.detail-form h4 { margin: 0 0 6px; font-size: 13px; }
 .badge-active { color: #1e40af; font-weight: 600; }
 .badge-progress { color: #047857; font-weight: 600; }
 .badge-done { color: #6b7280; }
